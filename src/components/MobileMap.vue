@@ -45,11 +45,14 @@ const loading = ref(false)
 
 // --- Constants ---
 const defaultCenter: [number, number] = [30.659462, 104.065735]  // 成都 (GCJ-02)
-const tileUrl = import.meta.env.VITE_OFFLINE_DEMO === 'true'
-  ? ''
+// VITE_OFFLINE_DEMO=true 时使用本地离线瓦片（Nginx /offline-tiles，结构 {z}/{x}/{y}.png）
+const OFFLINE_TILES = import.meta.env.VITE_OFFLINE_DEMO === 'true'
+const tileUrl = OFFLINE_TILES
+  ? '/offline-tiles/{z}/{x}/{y}.png'
   : 'https://webrd04.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}'
-const TILE_MAX_ZOOM = 17
-const TILE_MIN_ZOOM = 5
+const TILE_MAX_ZOOM = OFFLINE_TILES ? 18 : 17
+const TILE_MIN_ZOOM = OFFLINE_TILES ? 10 : 5
+const TILE_NATIVE_MAX_ZOOM = 15   // 离线瓦片实际最大层级，再放大靠拉伸
 const GRID_COLOR = '#377eb8'
 const GRID_HIGHLIGHT_COLOR = '#e41a1c'
 const DOT_COLOR = '#e41a1c'
@@ -130,7 +133,11 @@ function initMap(): void {
   })
 
   if (tileUrl) {
-    L.tileLayer(tileUrl, { maxZoom: TILE_MAX_ZOOM, minZoom: TILE_MIN_ZOOM }).addTo(map)
+    L.tileLayer(tileUrl, {
+      maxZoom: TILE_MAX_ZOOM,
+      minZoom: TILE_MIN_ZOOM,
+      maxNativeZoom: OFFLINE_TILES ? TILE_NATIVE_MAX_ZOOM : undefined
+    }).addTo(map)
   }
 
   // D3 SVG for dots
