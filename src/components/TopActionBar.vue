@@ -20,10 +20,16 @@ const showDataSource = ref(false)
 
 // --- Data source ---
 const activeSource = ref<'bank' | 'express'>('bank')
+const draftSource = ref<Array<'bank' | 'express'>>(['bank'])
 const sourceOptions = [
   { text: '银行网点', value: 'bank' },
   { text: '物流网点', value: 'express' }
 ]
+
+function openSourcePicker() {
+  draftSource.value = [activeSource.value]
+  showDataSource.value = true
+}
 
 function onSelectSource({ selectedOptions }: { selectedOptions: Array<{ text: string; value: string }> }) {
   if (!selectedOptions[0]) return
@@ -281,7 +287,7 @@ const gridCount = computed(() => gridStore.num)
       </button>
 
       <!-- Data source -->
-      <button class="bar-btn source-btn" @click="showDataSource = true">
+      <button class="bar-btn source-btn" @click="openSourcePicker">
         {{ activeSource === 'bank' ? '银行' : '物流' }}
         <van-icon name="arrow-down" size="10" />
       </button>
@@ -343,9 +349,8 @@ const gridCount = computed(() => gridStore.num)
     <!-- === Data Source Popup === -->
     <van-popup v-model:show="showDataSource" round position="bottom" teleport="body">
       <van-picker
+        v-model="draftSource"
         :columns="sourceOptions"
-        :default-index="activeSource === 'bank' ? 0 : 1"
-        :key="activeSource"
         @confirm="onSelectSource"
         @cancel="showDataSource = false"
         title="选择数据源"

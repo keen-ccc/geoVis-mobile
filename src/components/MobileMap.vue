@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, inject, type Ref } from 'vue'
+import { ref, onBeforeUnmount, onMounted, watch } from 'vue'
 import * as L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import * as d3 from 'd3'
@@ -15,6 +15,11 @@ interface PostalDot {
   city?: string
   orgName?: string
   type: 'bank' | 'express'
+}
+
+interface ProjectedPostalDot {
+  dot: PostalDot
+  point: L.Point
 }
 
 interface GridCell {
@@ -41,7 +46,7 @@ let gridGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null = null
 let currentDots: PostalDot[] = []
 let currentGridCells: GridCell[] = []
 const dataSource = ref<'bank' | 'express'>('bank')
-const loading = ref(false)
+let dotRequest: AbortController | null = null
 
 // --- Constants ---
 const defaultCenter: [number, number] = [30.659462, 104.065735]  // 成都 (GCJ-02)
@@ -58,6 +63,7 @@ const GRID_HIGHLIGHT_COLOR = '#e41a1c'
 const DOT_COLOR = '#e41a1c'
 const DOT_RADIUS_SMALL = 5
 const DOT_RADIUS_LARGE = 8
+const DOT_VIEW_PADDING = 160
 
 // --- GCJ-02 → WGS-84 ---
 const PI = Math.PI
@@ -93,13 +99,20 @@ function gcj02ToWgs84(lon: number, lat: number): [number, number] {
 }
 
 // --- Load data ---
-async function loadData(): Promise<void> {
-  loading.value = true
+async function loadData(source: PostalDot['type']): Promise<void> {
+  dotRequest?.abort()
+  const request = new AbortController()
+  dotRequest = request
+
+  currentDots = []
+  renderDots()
+
   try {
-    const file = dataSource.value === 'bank' ? 'YZ-bank' : 'YZ-express'
-    const res = await fetch(`/data/${file}.json`)
+    const file = source === 'bank' ? 'YZ-bank' : 'YZ-express'
+    const res = await fetch(`/data/${file}.json`, { signal: request.signal })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const raw: any[] = await res.json()
+    if (request.signal.aborted) return
 
     currentDots = raw.map((item: any) => ({
       name: item.name || item.orgName || item.erpName || '',
@@ -108,16 +121,13 @@ async function loadData(): Promise<void> {
       address: item.address || '',
       city: item.city || '',
       orgName: item.orgName || '',
-      type: dataSource.value
+      type: source
     }))
-    // 清除旧散点和标签，再渲染新数据
-    dotGroup?.selectAll('*').remove()
     renderDots()
   } catch (err) {
-    console.error('Failed to load postal data:', err)
-    currentDots = []
+    if (!request.signal.aborted) console.error('Failed to load postal data:', err)
   } finally {
-    loading.value = false
+    if (dotRequest === request) dotRequest = null
   }
 }
 
@@ -144,38 +154,44 @@ function initMap(): void {
   dotSvg = d3.select(map.getPanes().overlayPane).append('svg')
     .attr('class', 'dot-overlay')
   dotGroup = dotSvg.append('g').attr('class', 'dot-group')
+  dotGroup.append('g').attr('class', 'dot-markers')
+  dotGroup.append('g').attr('class', 'dot-labels')
 
   // D3 SVG for grid
   gridSvg = d3.select(map.getPanes().overlayPane).append('svg')
     .attr('class', 'grid-overlay')
   gridGroup = gridSvg.append('g').attr('class', 'leaflet-zoom-hide grid-group')
 
-  // Redraw dots on zoom/move (grid uses gridBounds positioning, handled by leaflet pane transform)
-  map.on('zoomend', () => { renderDots(); renderGrid() })
-  map.on('moveend', () => { renderDots(); renderGrid() })
+  // Leaflet also fires moveend after zooming.
+  map.on('moveend', () => {
+    renderDots()
+    renderGrid()
+  })
 }
 
 // --- D3 scatter dots ---
-// 高德瓦片 GCJ-02 + 数据 GCJ-02 → Leaflet WGS-84 投影下偏移互相抵消
-function project(lon: number, lat: number): [number, number] {
-  if (!map) return [0, 0]
-  const point = map.latLngToLayerPoint([lat, lon])
-  return [Math.round(point.x), Math.round(point.y)]
-}
-
 function renderDots(): void {
   if (!map || !dotSvg || !dotGroup) return
 
-  // Resize SVG to map pane
-  const bounds = map.getBounds()
-  const topLeft = map.latLngToLayerPoint(bounds.getNorthWest())
-  const bottomRight = map.latLngToLayerPoint(bounds.getSouthEast())
-  const w = bottomRight.x - topLeft.x
-  const h = bottomRight.y - topLeft.y
+  // 留出边缘缓冲，避免平移时散点和标签在视口边缘被截断。
+  const padding = L.point(DOT_VIEW_PADDING, DOT_VIEW_PADDING)
+  const topLeft = map.containerPointToLayerPoint(padding.multiplyBy(-1))
+  const bottomRight = map.containerPointToLayerPoint(map.getSize().add(padding))
+  const northWest = map.layerPointToLatLng(topLeft)
+  const southEast = map.layerPointToLatLng(bottomRight)
+  const visibleDots: ProjectedPostalDot[] = []
+
+  for (const dot of currentDots) {
+    if (dot.lat >= southEast.lat && dot.lat <= northWest.lat &&
+        dot.lon >= northWest.lng && dot.lon <= southEast.lng) {
+      const point = map.latLngToLayerPoint([dot.lat, dot.lon])
+      visibleDots.push({ dot, point })
+    }
+  }
 
   dotSvg
-    .attr('width', w)
-    .attr('height', h)
+    .attr('width', bottomRight.x - topLeft.x)
+    .attr('height', bottomRight.y - topLeft.y)
     .style('left', topLeft.x + 'px')
     .style('top', topLeft.y + 'px')
 
@@ -186,8 +202,10 @@ function renderDots(): void {
   const radius = zoom < 14 ? DOT_RADIUS_SMALL : DOT_RADIUS_LARGE
   const showLabels = zoom >= 14
 
-  const dots = dotGroup.selectAll<SVGCircleElement, PostalDot>('circle')
-    .data(currentDots, (d: PostalDot) => `${d.lon}_${d.lat}_${d.name}`)
+  const dotKey = ({ dot }: ProjectedPostalDot) => `${dot.lon}_${dot.lat}_${dot.name}`
+  const dots = dotGroup.select<SVGGElement>('.dot-markers')
+    .selectAll<SVGCircleElement, ProjectedPostalDot>('circle')
+    .data(visibleDots, dotKey)
 
   dots.exit().remove()
 
@@ -198,16 +216,17 @@ function renderDots(): void {
     .attr('stroke', '#fff')
     .attr('stroke-width', 1)
     .style('cursor', 'pointer')
-    .on('click', (_event: any, d: PostalDot) => handleDotClick(d))
+    .on('click', (_event: MouseEvent, { dot }: ProjectedPostalDot) => handleDotClick(dot))
 
   dots.merge(entered)
-    .attr('cx', (d: PostalDot) => project(d.lon, d.lat)[0])
-    .attr('cy', (d: PostalDot) => project(d.lon, d.lat)[1])
+    .attr('cx', ({ point }: ProjectedPostalDot) => point.x)
+    .attr('cy', ({ point }: ProjectedPostalDot) => point.y)
     .attr('r', radius)
 
   // --- Text labels (show when zoomed in) ---
-  const labels = dotGroup.selectAll<SVGTextElement, PostalDot>('text')
-    .data(showLabels ? currentDots : [], (d: PostalDot) => `${d.lon}_${d.lat}_${d.name}`)
+  const labels = dotGroup.select<SVGGElement>('.dot-labels')
+    .selectAll<SVGTextElement, ProjectedPostalDot>('text')
+    .data(showLabels ? visibleDots : [], dotKey)
 
   labels.exit().remove()
 
@@ -221,13 +240,14 @@ function renderDots(): void {
     .attr('paint-order', 'stroke')
     .style('pointer-events', 'none')
 
-  labels.merge(enteredLabels)
-    .attr('x', (d: PostalDot) => project(d.lon, d.lat)[0] + radius + 4)
-    .attr('y', (d: PostalDot) => project(d.lon, d.lat)[1] + 4)
-    .text((d: PostalDot) => {
-      const short = d.name.replace('中国邮政集团有限公司', '')
+    .text(({ dot }: ProjectedPostalDot) => {
+      const short = dot.name.replace('中国邮政集团有限公司', '')
       return short.length > 12 ? short.slice(0, 12) + '...' : short
     })
+
+  labels.merge(enteredLabels)
+    .attr('x', ({ point }: ProjectedPostalDot) => point.x + radius + 4)
+    .attr('y', ({ point }: ProjectedPostalDot) => point.y + 4)
 }
 
 // --- Dot click → select net + generate grid ---
@@ -373,7 +393,7 @@ function clearGrid(): void {
 // --- Switch data source ---
 function switchDataSource(source: 'bank' | 'express'): void {
   dataSource.value = source
-  loadData()
+  void loadData(source)
 }
 
 // --- Switch city ---
@@ -417,7 +437,11 @@ watch([() => netStore.range, () => netStore.gridSize], () => {
 // --- Lifecycle ---
 onMounted(() => {
   initMap()
-  loadData()
+  void loadData(dataSource.value)
+})
+
+onBeforeUnmount(() => {
+  dotRequest?.abort()
 })
 
 function locateDotByCoord(lat: number, lon: number): void {
