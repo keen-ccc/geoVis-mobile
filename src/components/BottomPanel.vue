@@ -117,7 +117,7 @@ function onSearchBlur() {
         <EntityDataList />
       </van-tab>
       <van-tab title="商业POI">
-        <PoiDataList />
+        <PoiDataList :active="activeTab === 1" />
       </van-tab>
     </van-tabs>
   </div>

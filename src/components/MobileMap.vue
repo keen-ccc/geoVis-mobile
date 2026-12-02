@@ -39,6 +39,7 @@ const netStore = useNetSelectorStore()
 // --- Refs ---
 const mapContainer = ref<HTMLDivElement | null>(null)
 let map: L.Map | null = null
+let mapResizeObserver: ResizeObserver | null = null
 let dotSvg: d3.Selection<SVGSVGElement, unknown, null, undefined> | null = null
 let dotGroup: d3.Selection<SVGGElement, unknown, null, undefined> | null = null
 let gridSvg: d3.Selection<SVGSVGElement, unknown, null, undefined> | null = null
@@ -437,11 +438,20 @@ watch([() => netStore.range, () => netStore.gridSize], () => {
 // --- Lifecycle ---
 onMounted(() => {
   initMap()
+  if (mapContainer.value && typeof ResizeObserver !== 'undefined') {
+    mapResizeObserver = new ResizeObserver(() => {
+      map?.invalidateSize({ debounceMoveend: true })
+    })
+    mapResizeObserver.observe(mapContainer.value)
+  }
   void loadData(dataSource.value)
 })
 
 onBeforeUnmount(() => {
+  mapResizeObserver?.disconnect()
   dotRequest?.abort()
+  map?.remove()
+  map = null
 })
 
 function locateDotByCoord(lat: number, lon: number): void {

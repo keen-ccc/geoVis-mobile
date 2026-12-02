@@ -17,42 +17,37 @@ const panelState = ref(0)
 const snapHeights = [0.12, 0.42, 0.72]
 const panelHeight = computed(() => snapHeights[panelState.value])
 
-// Touch drag
-let startY = 0
-let startState = 0
-let touchMoved = false
+let drag: { pointerId: number; startY: number; snapY: number; moved: boolean } | null = null
+let suppressPointerClick = false
 
-function onTouchStart(e: TouchEvent) {
-  startY = e.touches[0].clientY
-  startState = panelState.value
-  touchMoved = false
+function onPanelPointerDown(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0) return
+  const handle = event.currentTarget as HTMLButtonElement
+  handle.setPointerCapture(event.pointerId)
+  drag = { pointerId: event.pointerId, startY: event.clientY, snapY: event.clientY, moved: false }
+  suppressPointerClick = false
 }
 
-function onTouchMove(e: TouchEvent) {
-  const dy = startY - e.touches[0].clientY
-  if (Math.abs(dy) > 8) touchMoved = true
+function onPanelPointerMove(event: PointerEvent) {
+  if (!drag || drag.pointerId !== event.pointerId) return
+  if (Math.abs(drag.startY - event.clientY) > 8) drag.moved = true
   const threshold = window.innerHeight * 0.08
-  if (dy > threshold && panelState.value < 2) {
-    panelState.value = startState + 1
-    startState = panelState.value
-    startY = e.touches[0].clientY
-  } else if (dy < -threshold && panelState.value > 0) {
-    panelState.value = startState - 1
-    startState = panelState.value
-    startY = e.touches[0].clientY
-  }
+  const steps = Math.trunc((drag.snapY - event.clientY) / threshold)
+  if (!steps) return
+  panelState.value = Math.max(0, Math.min(snapHeights.length - 1, panelState.value + steps))
+  drag.snapY -= steps * threshold
 }
 
-function onTouchEnd() {
-  // touchstart.prevent suppresses the browser's synthetic click on phones.
-  if (!touchMoved) togglePanel()
+function finishPanelDrag(event: PointerEvent) {
+  if (!drag || drag.pointerId !== event.pointerId) return
+  if (event.type === 'pointerup') onPanelPointerMove(event)
+  suppressPointerClick = drag.moved || event.type !== 'pointerup'
+  drag = null
 }
 
-function onTouchCancel() {
-  touchMoved = true
-}
-
-function togglePanel() {
+function togglePanel(event: MouseEvent) {
+  // A captured pointer can still generate a click after dragging.
+  if (event.detail > 0 && suppressPointerClick) return
   panelState.value = panelState.value === 0 ? 1 : 0
 }
 </script>
@@ -60,26 +55,33 @@ function togglePanel() {
 <template>
   <div class="main-layout">
     <div v-if="offlineDemo" class="deployment-notice" role="status">
-      收藏和跟进保存到数据库，当前所有使用者共享。主体经纬度和商业 POI 数据待补充。
+      收藏和跟进保存到数据库，当前所有使用者共享。地图范围查询仅包含已具备经纬度的数据。
     </div>
     <!-- 首页 -->
     <template v-if="activeTab === 'home'">
       <TopActionBar class="top-bar" />
-      <div class="map-area" :style="{ height: `${100 - panelHeight * 100}%` }">
-        <MobileMap ref="mapRef" />
-      </div>
-      <div class="bottom-panel-wrapper" :style="{ height: `${panelHeight * 100}%` }">
-        <div
-          class="panel-handle"
-          @touchstart.prevent="onTouchStart"
-          @touchmove.prevent="onTouchMove"
-          @touchend.prevent="onTouchEnd"
-          @touchcancel="onTouchCancel"
-          @click="togglePanel"
-        >
-          <div class="handle-bar"></div>
+      <div class="map-workspace">
+        <div class="map-area">
+          <MobileMap ref="mapRef" />
         </div>
-        <BottomPanel class="panel-content" />
+        <div class="bottom-panel-wrapper" :style="{ height: `${panelHeight * 100}%` }">
+          <button
+            type="button"
+            class="panel-handle"
+            :aria-label="panelState === 0 ? '展开结果面板' : '收起结果面板'"
+            :aria-expanded="panelState > 0"
+            aria-controls="home-results-panel"
+            @pointerdown="onPanelPointerDown"
+            @pointermove="onPanelPointerMove"
+            @pointerup="finishPanelDrag"
+            @pointercancel="finishPanelDrag"
+            @lostpointercapture="finishPanelDrag"
+            @click="togglePanel"
+          >
+            <span class="handle-bar" aria-hidden="true"></span>
+          </button>
+          <BottomPanel id="home-results-panel" class="panel-content" />
+        </div>
       </div>
     </template>
 
@@ -99,7 +101,6 @@ function togglePanel() {
   display: flex;
   flex-direction: column;
   height: 100%;
-  height: 100dvh;
   width: 100%;
   overflow: hidden;
 }
@@ -119,11 +120,19 @@ function togglePanel() {
   line-height: 1.5;
 }
 
+.map-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 .map-area {
+  flex: 1;
+  min-height: 0;
   position: relative;
   z-index: 0;
   overflow: hidden;
-  transition: height 0.25s ease-out;
 }
 
 .bottom-panel-wrapper {
@@ -134,6 +143,7 @@ function togglePanel() {
   box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.08);
   display: flex;
   flex-direction: column;
+  flex: none;
   transition: height 0.25s ease-out;
 }
 
@@ -141,8 +151,18 @@ function togglePanel() {
   display: flex;
   justify-content: center;
   padding: 10px 0 6px;
-  cursor: pointer;
+  width: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   flex-shrink: 0;
+}
+
+.panel-handle:active {
+  cursor: grabbing;
 }
 
 .handle-bar {

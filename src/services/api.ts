@@ -21,7 +21,10 @@ export class ApiError extends Error {
 
 export async function request<T>(path: string, init: RequestInit = {}, timeout = DEFAULT_TIMEOUT): Promise<T> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeout)
+  const abort = () => controller.abort()
+  if (init.signal?.aborted) abort()
+  else init.signal?.addEventListener('abort', abort, { once: true })
+  const timer = setTimeout(abort, timeout)
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (init.body) headers['Content-Type'] = 'application/json'
 
@@ -42,11 +45,13 @@ export async function request<T>(path: string, init: RequestInit = {}, timeout =
     }
     return data as T
   } catch (error) {
+    if (init.signal?.aborted) throw error
     if (error instanceof ApiError) throw error
     if ((error as any)?.name === 'AbortError') throw new ApiError('请求超时，请稍后重试', 'TIMEOUT')
     throw new ApiError('无法连接内网接口服务，请确认后端服务与代理是否正常', 'NETWORK_ERROR')
   } finally {
     clearTimeout(timer)
+    init.signal?.removeEventListener('abort', abort)
   }
 }
 
@@ -103,6 +108,47 @@ export function searchEntities(payload: EntitySearchPayload): Promise<EntitySear
 
 export function fetchEntityDetail(id: string): Promise<EntityDetail> {
   return request<EntityDetail>(`/entities/${encodeURIComponent(id)}`)
+}
+
+export type GridBounds = [number, number, number, number]
+
+export interface PoiItem {
+  id: string
+  name: string
+  category: string
+  address: string | null
+  source_type: string | null
+  pname: string | null
+  cityname: string | null
+  adname: string | null
+  lon: number
+  lat: number
+}
+
+export interface PoiSearchPayload {
+  grids: GridBounds[]
+  category?: string
+  pageSize?: number
+  cursor?: string
+}
+
+interface PoiSearchResult {
+  items: PoiItem[]
+  nextCursor: string | null
+  dataAvailable?: boolean
+  message?: string
+}
+
+export async function searchPois(payload: PoiSearchPayload, signal: AbortSignal): Promise<PoiSearchResult> {
+  const result = await request<PoiSearchResult>('/pois/search', { method: 'POST', body: JSON.stringify(payload), signal })
+  if (result.dataAvailable === false) {
+    throw new ApiError(result.message || '商业 POI 数据源尚不可用', 'POI_UNAVAILABLE')
+  }
+  return result
+}
+
+export function fetchPoiCategories(signal: AbortSignal): Promise<{ categories: string[] }> {
+  return request<{ categories: string[] }>('/pois/categories', { signal })
 }
 
 export function fetchApiHealth(): Promise<{ status: string; version: string }> {
