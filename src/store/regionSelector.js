@@ -7,7 +7,7 @@ import { ref, computed } from 'vue'
  * 用户在任意层级退出选择后，获取对应区域的数据
  *
  * 与 gridSelector 的关系：
- *   - 若网格已选中（gridSelector.num > 0），按网格边界进一步缩小范围（交集）
+ *   - 若网格已选中（gridSelector.num > 0），市场主体按所选网格查询
  *   - 若仅选区域未选网格，返回区域全部数据
  */
 export const useRegionSelectorStore = defineStore('regionSelector', () => {

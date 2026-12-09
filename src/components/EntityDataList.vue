@@ -29,9 +29,10 @@ let requestSeq = 0
 const selectedGrids = computed<Array<[number, number, number, number]>>(() =>
   Array.from(gridStore.grids.values(), (grid: any) =>
     [grid.lonStart, grid.latStart, grid.lonEnd, grid.latEnd]))
+const searchRegionPath = computed(() => selectedGrids.value.length ? '' : regionStore.areaPath)
 
 const queryBlock = computed(() => {
-  if (!regionStore.hasSelection && selectedGrids.value.length === 0) {
+  if (!searchRegionPath.value && selectedGrids.value.length === 0) {
     return '请选择区域或网格查看市场主体数据'
   }
   if (selectedGrids.value.length > 50) {
@@ -46,7 +47,7 @@ const queryBlock = computed(() => {
 function buildPayload(cursor: string | null): EntitySearchPayload {
   const payload: EntitySearchPayload = { pageSize: PAGE_SIZE }
   if (selectedGrids.value.length) payload.grids = selectedGrids.value
-  if (regionStore.areaPath) payload.regionPath = regionStore.areaPath
+  else if (searchRegionPath.value) payload.regionPath = searchRegionPath.value
   if (cursor) payload.cursor = cursor
   const kw = keyword.value.trim()
   if (kw) payload.keyword = kw
@@ -195,8 +196,7 @@ function locationLabel(item: { longitude: number | null; latitude: number | null
 
 watch([
   selectedGrids,
-  () => regionStore.areaPath,
-  () => regionStore.outlet,
+  searchRegionPath,
   () => filterStore.entityTypes,
   () => filterStore.estdateRange,
   () => filterStore.industryCodes,
@@ -224,7 +224,8 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="!queryBlock" class="notice-bar">
-      当前按所选{{ regionStore.hasSelection ? '区域' : '' }}{{ regionStore.hasSelection && selectedGrids.length ? '与' : '' }}{{ selectedGrids.length ? '网格' : '' }}范围查询，仅包含已补充经纬度的主体
+      <span v-if="selectedGrids.length">当前按所选网格查询，仅包含已补充经纬度的主体</span>
+      <span v-else>当前按所选行政区域查询</span>
     </div>
 
     <div v-if="queryBlock" class="empty-state">
@@ -244,7 +245,7 @@ onBeforeUnmount(() => {
 
     <div v-else-if="entityData.length === 0" class="empty-state">
       <van-icon name="notes-o" size="36" color="#c8c9cc" />
-      <p>所选范围内未查询到有坐标且符合筛选条件的主体，请确认主体经纬度已补充</p>
+      <p>所选范围内未查询到符合筛选条件的主体<span v-if="selectedGrids.length">，请确认主体经纬度已补充</span></p>
     </div>
 
     <div v-else class="list-container">
@@ -260,9 +261,7 @@ onBeforeUnmount(() => {
       >
         <div class="card-title-row">
           <h4 class="card-title">{{ item.name }}</h4>
-          <van-tag :type="item.longitude !== null ? 'success' : 'default'" plain>
-            {{ locationLabel(item) }}
-          </van-tag>
+          <van-tag class="card-customer-tag" title="邮政客户身份待识别" plain>待识别</van-tag>
         </div>
 
         <div class="card-tags">
@@ -494,6 +493,7 @@ onBeforeUnmount(() => {
 .data-card:active { background: #f7f8fa; transform: scale(0.98); }
 .card-title-row { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; gap: 8px; }
 .card-title { margin: 0; font-size: 15px; font-weight: 600; color: #323233; word-break: break-all; }
+.card-customer-tag { flex-shrink: 0; white-space: nowrap; }
 .card-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .card-address { margin: 0; font-size: 12px; color: #969799; display: flex; align-items: center; gap: 4px; }
 .card-bottom { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 8px; }

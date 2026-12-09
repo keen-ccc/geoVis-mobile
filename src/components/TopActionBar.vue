@@ -93,12 +93,15 @@ const breadcrumbs = computed(() => {
   return crumbs
 })
 
-function jumpToLevel(level: string) {
-  if (level === 'city') {
-    cascadeLevel.value = 'city'
-  } else if (level === 'county') {
-    cascadeLevel.value = 'county'
+function jumpToLevel(level: 'province' | 'city' | 'county') {
+  cascadeLevel.value = level
+  selectedCounty.value = ''
+  selectedCountyCoords.value = [0, 0]
+  if (level !== 'county') {
+    selectedCityName.value = ''
+    selectedCityCoords.value = [0, 0]
   }
+  if (level === 'province') selectedProvince.value = ''
 }
 
 function onCascadeItemClick(item: any) {
@@ -119,64 +122,40 @@ function onCascadeItemClick(item: any) {
 }
 
 function goBackLevel() {
-  if (cascadeLevel.value === 'city') {
-    cascadeLevel.value = 'province'
-    selectedProvince.value = ''
-  } else if (cascadeLevel.value === 'county') {
-    cascadeLevel.value = 'city'
-    selectedCityName.value = ''
+  if (selectedCounty.value) {
+    jumpToLevel('county')
+  } else if (selectedCityName.value) {
+    jumpToLevel('city')
+  } else {
+    jumpToLevel('province')
   }
 }
 
 function confirmRegion() {
   showRegionPicker.value = false
 
-  // Determine effective selection level
-  let effectiveLevel = cascadeLevel.value
-  // 在区县级列表但未选区县 → 退回到市级确认
-  if (effectiveLevel === 'county' && !selectedCounty.value) {
-    effectiveLevel = 'city'
-  }
-
-  // Update regionStore
-  if (effectiveLevel === 'county' && selectedCounty.value) {
+  if (selectedCounty.value) {
     regionStore.setSelection({
       province: selectedProvince.value,
       city: selectedCityName.value,
       county: selectedCounty.value
     })
-  } else if (effectiveLevel === 'city' && selectedCityName.value) {
-    regionStore.setCity(selectedCityName.value)
-    regionStore.province = selectedProvince.value
-  } else if (effectiveLevel === 'province' && selectedProvince.value) {
-    regionStore.setProvince(selectedProvince.value)
-  }
-
-  // Fly map
-  if (effectiveLevel === 'county' && selectedCountyCoords.value[0]) {
     const [lat, lon] = selectedCountyCoords.value
-    mapRef?.value?.switchCity?.(selectedCounty.value, lat, lon)
-  } else if (effectiveLevel === 'city' && selectedCityCoords.value[0]) {
+    if (lat) mapRef?.value?.switchCity?.(selectedCounty.value, lat, lon)
+  } else if (selectedCityName.value) {
+    regionStore.setSelection({ province: selectedProvince.value, city: selectedCityName.value })
     const [lat, lon] = selectedCityCoords.value
-    mapRef?.value?.switchCity?.(selectedCityName.value, lat, lon)
-  } else if (effectiveLevel === 'province') {
-    mapRef?.value?.switchCity?.('四川省', 30.5728, 104.0668)
+    if (lat) mapRef?.value?.switchCity?.(selectedCityName.value, lat, lon)
+  } else if (selectedProvince.value) {
+    regionStore.setProvince(selectedProvince.value)
+    mapRef?.value?.switchCity?.(selectedProvince.value, 30.5728, 104.0668)
   }
 
-  resetCascade()
-}
-
-function resetCascade() {
-  cascadeLevel.value = 'province'
-  selectedProvince.value = ''
-  selectedCityName.value = ''
-  selectedCityCoords.value = [0, 0]
-  selectedCounty.value = ''
-  selectedCountyCoords.value = [0, 0]
+  jumpToLevel('province')
 }
 
 function openRegionPicker() {
-  // Sync with current store state
+  jumpToLevel('province')
   if (regionStore.province) {
     selectedProvince.value = regionStore.province
     cascadeLevel.value = 'city'
@@ -187,6 +166,8 @@ function openRegionPicker() {
       cascadeLevel.value = 'county'
       if (regionStore.county) {
         selectedCounty.value = regionStore.county
+        const county = city?.children?.find(option => option.label === regionStore.county)
+        if (county) selectedCountyCoords.value = county.coords
       }
     }
   }
