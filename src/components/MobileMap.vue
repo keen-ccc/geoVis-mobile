@@ -163,6 +163,14 @@ function initMap(): void {
     .attr('class', 'grid-overlay')
   gridGroup = gridSvg.append('g').attr('class', 'leaflet-zoom-hide grid-group')
 
+  // 用 Leaflet 的点击事件处理网格，由它拦截拖动结束时附带的点击。
+  map.on('click', (event: L.LeafletMouseEvent) => {
+    const target = event.originalEvent.target
+    if (target instanceof SVGRectElement && target.classList.contains('net-grid-cell')) {
+      handleGridClick(d3.select<SVGRectElement, GridCell>(target).datum())
+    }
+  })
+
   // Leaflet also fires moveend after zooming.
   map.on('moveend', () => {
     renderDots()
@@ -347,7 +355,6 @@ function renderGrid(): void {
     .attr('stroke', GRID_COLOR)
     .attr('stroke-width', 2)
     .style('pointer-events', 'all')
-    .on('click', (_event: any, d: GridCell) => handleGridClick(d))
 
   cells.merge(entered)
     .attr('x', (d: GridCell) =>

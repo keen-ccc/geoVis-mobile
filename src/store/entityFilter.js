@@ -1,6 +1,11 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
+/** @param {readonly string[]} types */
+export function hasEnterprise(types) {
+  return types.includes('企业')
+}
+
 /**
  * 经营主体数据筛选 Store
  * 扩展条件：注册时间、主体类型、行业、客户类型、加办邮政业务、注册资本
@@ -69,6 +74,7 @@ export const useEntityFilterStore = defineStore('entityFilter', () => {
   }
   function setEntityTypes(types) {
     entityTypes.value = Array.isArray(types) ? types : []
+    if (!hasEnterprise(entityTypes.value)) registeredCapital.value = ''
   }
   function setIndustryCodes(codes) {
     industryCodes.value = Array.isArray(codes) ? codes : []
@@ -84,7 +90,7 @@ export const useEntityFilterStore = defineStore('entityFilter', () => {
     postalServices.value = Array.isArray(services) ? services : []
   }
   function setRegisteredCapital(capital) {
-    registeredCapital.value = capital
+    registeredCapital.value = hasEnterprise(entityTypes.value) ? capital : ''
   }
   function clearAll() {
     estdateRange.value = null

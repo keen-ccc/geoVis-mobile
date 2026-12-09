@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, inject, type Ref, computed, onMounted } from 'vue'
+import { ref, inject, type Ref, computed, onMounted, watch } from 'vue'
 import { showToast } from 'vant'
 import { useNetSelectorStore } from '@/store/netSelector'
-import { useEntityFilterStore } from '@/store/entityFilter'
+import { hasEnterprise, useEntityFilterStore } from '@/store/entityFilter'
 import { useRegionSelectorStore } from '@/store/regionSelector'
 import { useGridSelectorStore } from '@/store/gridSelector'
 import { cities } from '@/utils/getCity'
@@ -212,6 +212,11 @@ const industryCodes = ref<string[]>([...filterStore.industryCodes])
 const customerType = ref<string>(filterStore.customerType)
 const postalServices = ref<string[]>([...filterStore.postalServices])
 const regCapital = ref<string>(filterStore.registeredCapital)
+const canFilterRegisteredCapital = computed(() => hasEnterprise(entityTypes.value))
+
+watch(canFilterRegisteredCapital, (enabled) => {
+  if (!enabled) regCapital.value = ''
+}, { immediate: true })
 
 // Industry options — common national standard categories
 const industryOptions = [
@@ -467,7 +472,7 @@ const gridCount = computed(() => gridStore.num)
           <!-- 注册资本 -->
           <div class="filter-section">
             <p class="filter-title">注册资本</p>
-            <div class="tag-grid">
+            <div v-if="canFilterRegisteredCapital" class="tag-grid">
               <span
                 v-for="cap in capitalOptions"
                 :key="cap.value"
@@ -476,6 +481,7 @@ const gridCount = computed(() => gridStore.num)
                 @click="regCapital = cap.value"
               >{{ cap.label }}</span>
             </div>
+            <p v-else class="filter-hint">勾选「企业」后可筛选注册资本</p>
           </div>
         </div>
         <div class="filter-footer">
@@ -713,6 +719,12 @@ const gridCount = computed(() => gridStore.num)
   font-weight: 600;
   margin-bottom: 8px;
   color: #323233;
+}
+
+.filter-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #646566;
 }
 
 .date-row {
