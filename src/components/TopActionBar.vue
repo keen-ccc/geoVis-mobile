@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, inject, type Ref, computed, onMounted } from 'vue'
+import { showToast } from 'vant'
 import { useNetSelectorStore } from '@/store/netSelector'
 import { useEntityFilterStore } from '@/store/entityFilter'
 import { useRegionSelectorStore } from '@/store/regionSelector'
@@ -212,9 +213,19 @@ function onClearGrid() {
 }
 
 // --- Entity filter (expanded) ---
-const dateRange = ref<[string, string]>(['', ''])
-const showStartDate = ref(false)
-const showEndDate = ref(false)
+const appliedDateRange = filterStore.estdateRange as [string, string] | null
+const dateRange = ref<[string, string]>(appliedDateRange ? [...appliedDateRange] : ['', ''])
+const showDatePicker = ref(false)
+const dateField = ref<0 | 1>(0)
+const draftDate = ref<string[]>([])
+const earliestDate = new Date(2000, 0, 1)
+const latestDate = ref(new Date())
+const pickerMinDate = computed(() => dateField.value === 1 && dateRange.value[0]
+  ? new Date(`${dateRange.value[0]}T00:00:00`)
+  : earliestDate)
+const pickerMaxDate = computed(() => dateField.value === 0 && dateRange.value[1]
+  ? new Date(`${dateRange.value[1]}T00:00:00`)
+  : latestDate.value)
 const entityTypes = ref<string[]>([...filterStore.entityTypes])
 const industryCodes = ref<string[]>([...filterStore.industryCodes])
 const customerType = ref<string>(filterStore.customerType)
@@ -248,12 +259,26 @@ function toggleIndustry(code: string) {
   else industryCodes.value.push(code)
 }
 
+function openDatePicker(field: 0 | 1) {
+  dateField.value = field
+  latestDate.value = new Date()
+  const selectedDate = dateRange.value[field]
+  draftDate.value = selectedDate ? selectedDate.split('-') : []
+  showDatePicker.value = true
+}
+
+function onDateConfirm({ selectedValues }: { selectedValues: string[] }) {
+  dateRange.value[dateField.value] = selectedValues.join('-')
+  showDatePicker.value = false
+}
+
 function onFilterConfirm() {
-  if (dateRange.value[0] && dateRange.value[1]) {
-    filterStore.setEstdateRange([dateRange.value[0], dateRange.value[1]])
-  } else {
-    filterStore.setEstdateRange(null)
+  const [start, end] = dateRange.value
+  if (start && end && end < start) {
+    showToast('结束日期不能早于开始日期')
+    return
   }
+  filterStore.setEstdateRange(start && end ? [start, end] : null)
   filterStore.setEntityTypes(entityTypes.value)
   filterStore.setIndustryCodes(industryCodes.value)
   filterStore.setCustomerType(customerType.value)
@@ -393,11 +418,11 @@ const gridCount = computed(() => gridStore.num)
           <div class="filter-section">
             <p class="filter-title">成立日期</p>
             <div class="date-row">
-              <button class="date-btn" @click="showStartDate = true">
+            <button class="date-btn" @click="openDatePicker(0)">
                 {{ dateRange[0] || '开始日期' }}
               </button>
               <span class="date-sep">至</span>
-              <button class="date-btn" @click="showEndDate = true">
+            <button class="date-btn" @click="openDatePicker(1)">
                 {{ dateRange[1] || '结束日期' }}
               </button>
             </div>
@@ -478,25 +503,14 @@ const gridCount = computed(() => gridStore.num)
       </div>
     </van-popup>
 
-    <!-- Start Date Picker -->
-    <van-popup v-model:show="showStartDate" round position="bottom" teleport="body">
+    <van-popup v-model:show="showDatePicker" round position="bottom" teleport="body">
       <van-date-picker
-        :min-date="new Date(2000, 0, 1)"
-        :max-date="new Date()"
-        @confirm="(v: { selectedValues: string[] }) => { dateRange[0] = v.selectedValues.join('-'); showStartDate = false }"
-        @cancel="showStartDate = false"
-        title="选择开始日期"
-      />
-    </van-popup>
-
-    <!-- End Date Picker -->
-    <van-popup v-model:show="showEndDate" round position="bottom" teleport="body">
-      <van-date-picker
-        :min-date="new Date(2000, 0, 1)"
-        :max-date="new Date()"
-        @confirm="(v: { selectedValues: string[] }) => { dateRange[1] = v.selectedValues.join('-'); showEndDate = false }"
-        @cancel="showEndDate = false"
-        title="选择结束日期"
+        v-model="draftDate"
+        :min-date="pickerMinDate"
+        :max-date="pickerMaxDate"
+        :title="dateField === 0 ? '选择开始日期' : '选择结束日期'"
+        @confirm="onDateConfirm"
+        @cancel="showDatePicker = false"
       />
     </van-popup>
   </div>
